@@ -4,9 +4,9 @@ Minimal personal website inspired by **suckless.org**.
 
 - Static HTML
 - Pandoc + Makefile
-- No JavaScript
-- Black & white
-- Light/Dark via prefers-color-scheme
+- Readable without JavaScript
+- Light and dark themes with a blue accent
+- Follows the system theme until the reader chooses one
 
 ## Requirements
 
@@ -37,7 +37,6 @@ Run `make` locally and commit the updated `public/` files with the source change
 
 * Write content, not configuration
 * Prefer boring tools
-* No JavaScript
 * HTML should be readable without CSS
 
 This repo is meant to last.

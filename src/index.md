@@ -9,7 +9,7 @@ I enjoy building reliable software, understanding how systems work under the hoo
 
 ---
 
-### Projects
+## Projects
 
 - **FreelanceOS** — client portal built during the Bolt $1M hackathon  
 - **Igudar** — fintech marketplace idea (2nd place at AIWA Hackathon)  
@@ -20,7 +20,7 @@ More details → [Projects](projects/index.html)
 
 ---
 
-### Interests
+## Interests
 
 - **Systems Programming** — C, UNIX, networking
 - **Backend Engineering** — APIs, databases, scalable services
@@ -29,7 +29,7 @@ More details → [Projects](projects/index.html)
 
 ---
 
-### Writing
+## Writing
 
 I document things I learn while building systems.
 
@@ -38,7 +38,7 @@ I document things I learn while building systems.
 
 ---
 
-### Contact
+## Contact
 
 Email: **me@josephbouryal.com**
 

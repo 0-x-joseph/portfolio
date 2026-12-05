@@ -5,29 +5,38 @@
   <title>Building CineBox: Four Developers, Three and a Half
 Months</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="stylesheet" href="/style.css?v=319242061">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      // The old switch stored the opposite of the displayed theme.
+      const previousThemes = { dark: "light", light: "dark" };
+      const saved = localStorage.getItem("color-theme") ?? previousThemes[localStorage.getItem("theme")];
+      if (saved === "light" || saved === "dark") {
+        document.documentElement.dataset.theme = saved;
+      }
+    } catch {
+      // Use the system theme if storage is unavailable.
+    }
+  </script>
+  <link rel="stylesheet" href="/style.css?v=1365511455">
 </head>
 <body>
+<a class="skip-link" href="#main-content">Skip to content</a>
 
-<header>
-  <div class="topbar">
-    <h1>Building CineBox: Four Developers, Three and a Half Months</h1>
-
-    <!-- NEW: button on the right -->
-    <button id="theme-btn" class="theme-btn">dark</button>
+<header id="top">
+  <div class="site-bar">
+    <nav aria-label="Main">
+      <a href="/index.html">Home</a>
+      <a href="/blog/index.html">Blog</a>
+      <a href="/docs/index.html">Docs</a>
+      <a href="/projects/index.html">Projects</a>
+    </nav>
+    <button id="theme-btn" class="theme-btn" type="button" hidden>Theme</button>
   </div>
-
-  <nav>
-    <a href="/index.html">home</a>
-    <a href="/blog/index.html">blog</a>
-    <a href="/docs/index.html">docs</a>
-    <a href="/projects/index.html">projects</a>
-  </nav>
-
-  <hr>
+  <h1>Building CineBox: Four Developers, Three and a Half Months</h1>
 </header>
 
-<main>
+<main id="main-content" tabindex="-1">
   <p><em>My experience as backend developer and technical lead on our
   ft_transcendence project at 1337.</em></p>
   <p>When someone rates a movie in CineBox, several things happen behind
@@ -260,29 +269,38 @@ Months</title>
 </main>
 
 <footer>
-  <hr>
   <p>© Joseph Y. Bouryal</p>
+  <a href="#top">Back to top</a>
 </footer>
 
 <script>
-  const btn = document.getElementById("theme-btn");
-  const saved = localStorage.getItem("theme");
+  const root = document.documentElement;
+  const themeButton = document.getElementById("theme-btn");
+  const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
 
-  if (saved === "dark") document.documentElement.classList.add("dark");
-  if (saved === "light") document.documentElement.classList.remove("dark");
-
-  function updateText() {
-    btn.textContent = document.documentElement.classList.contains("dark") ? "light" : "dark";
+  function nextTheme() {
+    const current = root.dataset.theme ?? (systemTheme.matches ? "dark" : "light");
+    return current === "dark" ? "light" : "dark";
   }
 
-  updateText();
+  function updateThemeButton() {
+    const next = nextTheme();
+    themeButton.textContent = next === "dark" ? "Dark" : "Light";
+    themeButton.setAttribute("aria-label", "Switch to " + next + " mode");
+  }
 
-  btn.addEventListener("click", () => {
-    document.documentElement.classList.toggle("dark");
-    const mode = document.documentElement.classList.contains("dark") ? "dark" : "light";
-    localStorage.setItem("theme", mode);
-    updateText();
+  themeButton.addEventListener("click", () => {
+    root.dataset.theme = nextTheme();
+    updateThemeButton();
+    try {
+      localStorage.setItem("color-theme", root.dataset.theme);
+    } catch {
+      // The change still applies on this page.
+    }
   });
+  systemTheme.addEventListener("change", updateThemeButton);
+  updateThemeButton();
+  themeButton.hidden = false;
 </script>
 
 <script>
