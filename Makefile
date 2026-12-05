@@ -6,16 +6,17 @@ TPL = template.html
 
 MD := $(shell find $(SRC) -name '*.md')
 HTML := $(MD:$(SRC)/%.md=$(OUT)/%.html)
+CSS_VERSION := $(shell cksum < $(CSS) | cut -d ' ' -f 1)
 
 
 all: $(HTML) assets
 
 
-$(OUT)/%.html: $(SRC)/%.md
+$(OUT)/%.html: $(SRC)/%.md $(TPL) $(CSS) Makefile
 	@mkdir -p $(dir $@)
 	pandoc $< \
 	--template=$(TPL) \
-	--css=/style.css \
+	--css="/style.css?v=$(CSS_VERSION)" \
 	--standalone \
 	-o $@
 
