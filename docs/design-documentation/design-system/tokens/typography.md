@@ -13,6 +13,6 @@ The home page and project lists should be easy to scan, and long posts such as t
 | Footer | IBM Plex Sans | 0.9375rem | 400 | Inherited |
 | Inline code and code blocks | System monospace | 0.875em | Inherited | Inherited |
 
-Keep 1rem side gutters at mobile widths and let long titles wrap across the full reading column below the navigation. Keep the theme control label on one line with a minimum 44×44px hit area. Center the reading column, header, and footer together and cap their width at `74ch`. Keep long code lines scrollable within their blocks. Use the same type roles in both themes.
+Keep 1rem side gutters at mobile widths and let long titles wrap across the full reading column below the navigation. Keep the theme control label on one line with a minimum 44×44px hit area. Center the reading column, header, and footer together, and let the width limit grow from `74ch` to `96ch` on wider screens. Keep long code lines scrollable within their blocks. Use the same type roles in both themes.
 
 Serve Latin WOFF2 assets locally with their OFL notices. Use `font-display: swap` so text appears immediately in Georgia or the system sans if the custom faces are delayed or unavailable. Characters outside the bundled subsets can fall back to system fonts.
