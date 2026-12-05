@@ -50,19 +50,18 @@ FreelanceOS helps freelancers manage client projects through a simple portal tha
 
 ## Igudar
 
-Fintech marketplace concept developed during the **AIWA Hackathon (Morocco)**.
+Fintech startup prototype developed during the **AIWA Hackathon (Morocco)**.
 
-The platform connects **small farmers with buyers**, improving price discovery and enabling more transparent agricultural markets.
+Igudar democratizes investment through **real estate crowdfunding**, connecting everyday investors with real estate project holders so that anyone can invest in property projects with small amounts.
 
 **Highlights**
 
 - Built with a small team during the hackathon
-- Focused on product architecture and business model
+- Led product architecture and technical implementation strategy, drawing on my finance background
 - **2nd place at AIWA Hackathon**
 
 **Links**
 
-- [GitHub](https://github.com/0-x-joseph/igudar)
 - [Website](https://igudar.tech)
 
 ---
@@ -88,6 +87,7 @@ Built to better understand **blockchain infrastructure and Web3 data indexing**.
 **Links**
 
 - [GitHub](https://github.com/0-x-joseph/block-explorer)
+- [Website](https://etherscan.josephbouryal.com/)
 
 ---
 

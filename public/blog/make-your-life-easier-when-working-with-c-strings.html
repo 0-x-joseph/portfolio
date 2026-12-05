@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>How to Make Your Life Easier When Dealing with Strings in
+C</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header>
+  <div class="topbar">
+    <h1>How to Make Your Life Easier When Dealing with Strings in C</h1>
+
+    <!-- NEW: button on the right -->
+    <button id="theme-btn" class="theme-btn">dark</button>
+  </div>
+
+  <nav>
+    <a href="/index.html">home</a>
+    <a href="/blog/index.html">blog</a>
+    <a href="/docs/index.html">docs</a>
+    <a href="/projects/index.html">projects</a>
+  </nav>
+
+  <hr>
+</header>
+
+<main>
+  <p>If you’ve written any real C, you know the pain:
+  <code>strlen</code> walks the whole string every time,
+  <code>strcat</code> can silently overflow your buffer, and every time
+  a string grows you’re back to <code>malloc</code>, copy,
+  <code>free</code>, and hoping you got the <code>+ 1</code> for the
+  null terminator right.</p>
+  <p>There’s a better way, and it’s been battle-tested inside one of the
+  most widely used databases in the world.</p>
+  <h2 id="overview">Overview</h2>
+  <p><strong>SDS (Simple Dynamic Strings)</strong> is a small string
+  library written by Salvatore Sanfilippo, the creator of Redis. It
+  started as his personal helper for everyday C programming, then moved
+  into Redis, where it is used everywhere: keys, values, client buffers,
+  and the cluster message bus. It was later extracted as a standalone
+  library.</p>
+  <p>SDS gives you heap-allocated strings that are:</p>
+  <ul>
+  <li><strong>Simple to use</strong>: concatenate, trim, slice, and
+  compare with one function call each</li>
+  <li><strong>Binary safe</strong>: a string can contain <code>\0</code>
+  bytes in the middle</li>
+  <li><strong>Fast</strong>: getting the length is O(1), and appending
+  is amortized O(1)</li>
+  <li><strong>Compatible with normal C strings</strong>: you can pass an
+  SDS string straight to <code>printf</code>, <code>write</code>, or any
+  function that takes a <code>char *</code></li>
+  </ul>
+  <p>In this post I’ll explain how SDS works under the hood, show how to
+  use it, and walk through how I made it compliant with 42’s Norminette
+  so students can use it in their projects: <a
+  href="https://github.com/0-x-joseph/42sds">42SDS on GitHub</a>.</p>
+  <h2 id="architecture">Architecture</h2>
+  <h3 id="the-trick-a-header-hidden-before-the-pointer">The trick: a
+  header hidden before the pointer</h3>
+  <p>Most string libraries wrap the buffer in a struct:</p>
+  <div class="sourceCode" id="cb1"><pre
+  class="sourceCode c"><code class="sourceCode c"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> string <span class="op">{</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>    <span class="dt">char</span>   <span class="op">*</span>buf<span class="op">;</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> len<span class="op">;</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+  <p>This works, but now you have two allocations, and you can’t pass
+  the string to <code>printf</code> without writing
+  <code>str-&gt;buf</code>.</p>
+  <p>SDS does something smarter. It makes <strong>one
+  allocation</strong>, puts a small header at the start of it, and
+  returns a pointer to the bytes <strong>right after the
+  header</strong>:</p>
+  <pre><code>+------------------+-------------------------------+------+
+| Header           | String bytes ...              | \0   |
+| (len, alloc)     |                               |      |
++------------------+-------------------------------+------+
+                   ^
+                   `-- pointer returned to you (t_sds)</code></pre>
+  <p>To the rest of your program, an SDS string is just a
+  <code>char *</code>. That’s literally the type:</p>
+  <div class="sourceCode" id="cb3"><pre
+  class="sourceCode c"><code class="sourceCode c"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">typedef</span> <span class="dt">char</span> <span class="op">*</span>  t_sds<span class="op">;</span></span></code></pre></div>
+  <p>But SDS knows that a header is sitting just before the pointer. In
+  42SDS the header looks like this:</p>
+  <div class="sourceCode" id="cb4"><pre
+  class="sourceCode c"><code class="sourceCode c"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">typedef</span> <span class="kw">struct</span> s_sdshdr</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span>    len<span class="op">;</span>    <span class="co">/* bytes currently used */</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span>    alloc<span class="op">;</span>  <span class="co">/* bytes allocated for the string (excluding header and \0) */</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">char</span>        buf<span class="op">[];</span>  <span class="co">/* the string itself (flexible array member) */</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span>   t_sdshdr<span class="op">;</span></span></code></pre></div>
+  <p>To reach the header from a string, SDS just steps back by the size
+  of the header:</p>
+  <div class="sourceCode" id="cb5"><pre
+  class="sourceCode c"><code class="sourceCode c"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="dt">size_t</span>  sdslen<span class="op">(</span>t_sds s<span class="op">)</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    t_sdshdr    <span class="op">*</span>sh<span class="op">;</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    sh <span class="op">=</span> <span class="op">(</span>t_sdshdr <span class="op">*)(</span><span class="dt">void</span> <span class="op">*)(</span>s <span class="op">-</span> <span class="kw">sizeof</span><span class="op">(</span>t_sdshdr<span class="op">));</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">(</span>sh<span class="op">-&gt;</span>len<span class="op">);</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+  <p>That one line of pointer arithmetic is the whole secret. Everything
+  else follows from it.</p>
+  <h3 id="what-the-header-buys-you">What the header buys you</h3>
+  <ul>
+  <li><strong>O(1) length</strong>: <code>sdslen</code> reads
+  <code>len</code> from the header instead of scanning for
+  <code>\0</code> like <code>strlen</code> does.</li>
+  <li><strong>Binary safety</strong>: since the length is stored, a
+  <code>\0</code> in the middle of the data doesn’t end the string. You
+  can store raw network packets or file contents.</li>
+  <li><strong>Free space tracking</strong>: <code>alloc - len</code>
+  tells SDS how much room is left (<code>sdsavail</code>), so it can
+  append without reallocating.</li>
+  <li><strong>Single allocation</strong>: the header and data live in
+  the same block, which is better for cache locality and means one
+  <code>malloc</code> and one <code>free</code>.</li>
+  </ul>
+  <h3 id="still-a-normal-c-string">Still a normal C string</h3>
+  <p>SDS <strong>always</strong> keeps a <code>\0</code> after the last
+  byte, even though it doesn’t need it to know the length. That’s what
+  lets you use an SDS string anywhere a C string is expected, for
+  reading:</p>
+  <div class="sourceCode" id="cb6"><pre
+  class="sourceCode c"><code class="sourceCode c"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>printf<span class="op">(</span><span class="st">&quot;</span><span class="sc">%s\n</span><span class="st">&quot;</span><span class="op">,</span> s<span class="op">);</span>      <span class="co">/* works */</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>write<span class="op">(</span><span class="dv">1</span><span class="op">,</span> s<span class="op">,</span> sdslen<span class="op">(</span>s<span class="op">));</span>  <span class="co">/* works, and binary safe */</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>s<span class="op">[</span><span class="dv">0</span><span class="op">]</span> <span class="op">=</span> <span class="ch">&#39;h&#39;</span><span class="op">;</span>              <span class="co">/* direct indexing works too */</span></span></code></pre></div>
+  <h3 id="growing-without-pain">Growing without pain</h3>
+  <p>When you append, SDS calls <code>sds_make_room_for</code>. If
+  there’s already enough free space, it does nothing. Otherwise it
+  allocates a bigger block using a <strong>preallocation
+  policy</strong>:</p>
+  <ul>
+  <li>If the new length is <strong>under 1 MB</strong>, it allocates
+  <strong>double</strong> what’s needed.</li>
+  <li>If it’s <strong>over 1 MB</strong>, it adds <strong>1 MB</strong>
+  of extra space.</li>
+  </ul>
+  <div class="sourceCode" id="cb7"><pre
+  class="sourceCode c"><code class="sourceCode c"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="op">(</span>newlen <span class="op">&lt;=</span> SDS_MAX_PREALLOC<span class="op">)</span> <span class="co">/* 1 MB */</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    newlen <span class="op">*=</span> <span class="dv">2</span><span class="op">;</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="cf">else</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    newlen <span class="op">+=</span> SDS_MAX_PREALLOC<span class="op">;</span></span></code></pre></div>
+  <p>This means that if you append to a string in a loop, most appends
+  don’t allocate at all, which makes appending amortized O(1).</p>
+  <p>Shrinking works the other way: <code>sdstrim</code>,
+  <code>sdsrange</code>, and <code>sdsclear</code> modify the string
+  <strong>in place</strong> and keep the buffer. The freed bytes become
+  available space for the next append. If you really want the memory
+  back, call <code>sds_remove_free_space</code>.</p>
+  <h3 id="how-the-original-redis-version-differs">How the original Redis
+  version differs</h3>
+  <p>The original SDS goes one step further: it has <strong>five header
+  types</strong> (<code>sdshdr5</code>, <code>sdshdr8</code>,
+  <code>sdshdr16</code>, <code>sdshdr32</code>, <code>sdshdr64</code>)
+  and picks the smallest one that fits the string. A short string gets a
+  3-byte header instead of 17. A one-byte <code>flags</code> field
+  sitting right before the string (<code>s[-1]</code>) tells SDS which
+  header type it’s looking at.</p>
+  <p>42SDS uses a single 16-byte header. It costs a few more bytes per
+  string, but the code is much simpler, and it removes the
+  <code>switch</code> on the header type that Norminette doesn’t allow
+  (more on that below).</p>
+  <h2 id="example">Example</h2>
+  <p>Let’s see SDS in action. Every example below compiles and runs
+  against 42SDS.</p>
+  <h3 id="creating-and-concatenating">Creating and concatenating</h3>
+  <div class="sourceCode" id="cb8"><pre
+  class="sourceCode c"><code class="sourceCode c"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdio.h&gt;</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&quot;sds.h&quot;</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">void</span><span class="op">)</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    t_sds   s<span class="op">;</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>    s <span class="op">=</span> sdsnew<span class="op">(</span><span class="st">&quot;Hello&quot;</span><span class="op">);</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>    s <span class="op">=</span> sdscat<span class="op">(</span>s<span class="op">,</span> <span class="st">&quot;, &quot;</span><span class="op">);</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>    s <span class="op">=</span> sdscat<span class="op">(</span>s<span class="op">,</span> <span class="st">&quot;1337!&quot;</span><span class="op">);</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">&quot;</span><span class="sc">%s</span><span class="st"> (len = </span><span class="sc">%zu</span><span class="st">)</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">,</span> s<span class="op">,</span> sdslen<span class="op">(</span>s<span class="op">));</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>    sdsfree<span class="op">(</span>s<span class="op">);</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">(</span><span class="dv">0</span><span class="op">);</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+  <pre><code>Hello, 1337! (len = 12)</code></pre>
+  <p>Note the pattern <code>s = sdscat(s, ...)</code>. Any function that
+  might need more room can return a <strong>new pointer</strong>, so you
+  always assign the result back. Forgetting this is the most common SDS
+  bug.</p>
+  <h3 id="binary-safety">Binary safety</h3>
+  <div class="sourceCode" id="cb10"><pre
+  class="sourceCode c"><code class="sourceCode c"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>t_sds   s<span class="op">;</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>s <span class="op">=</span> sdsnewlen<span class="op">(</span><span class="st">&quot;A</span><span class="sc">\0</span><span class="st">B&quot;</span><span class="op">,</span> <span class="dv">3</span><span class="op">);</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>printf<span class="op">(</span><span class="st">&quot;sdslen = </span><span class="sc">%zu</span><span class="st">, printed as </span><span class="sc">\&quot;%s\&quot;\n</span><span class="st">&quot;</span><span class="op">,</span> sdslen<span class="op">(</span>s<span class="op">),</span> s<span class="op">);</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>sdsfree<span class="op">(</span>s<span class="op">);</span></span></code></pre></div>
+  <pre><code>sdslen = 3, printed as &quot;A&quot;</code></pre>
+  <p>SDS knows the string is 3 bytes long. <code>printf</code> stops at
+  the first <code>\0</code> because it treats it as a C string, which is
+  exactly what you’d expect.</p>
+  <h3 id="trimming-slicing-and-joining">Trimming, slicing, and
+  joining</h3>
+  <p>This is the kind of code you write all the time in a shell project
+  like minishell:</p>
+  <div class="sourceCode" id="cb12"><pre
+  class="sourceCode c"><code class="sourceCode c"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>t_sds   line<span class="op">;</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>t_sds   cmd<span class="op">;</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="dt">char</span>    <span class="op">*</span>words<span class="op">[</span><span class="dv">3</span><span class="op">]</span> <span class="op">=</span> <span class="op">{</span><span class="st">&quot;ls&quot;</span><span class="op">,</span> <span class="st">&quot;-la&quot;</span><span class="op">,</span> <span class="st">&quot;/tmp&quot;</span><span class="op">};</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>line <span class="op">=</span> sdsnew<span class="op">(</span><span class="st">&quot;   echo hello world  </span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">);</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>line <span class="op">=</span> sdstrim<span class="op">(</span>line<span class="op">,</span> <span class="st">&quot; </span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">);</span>    <span class="co">/* [echo hello world] */</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>sdsrange<span class="op">(</span>line<span class="op">,</span> <span class="dv">5</span><span class="op">,</span> <span class="op">-</span><span class="dv">1</span><span class="op">);</span>      <span class="co">/* [hello world]      */</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>sdstoupper<span class="op">(</span>line<span class="op">);</span>       <span class="co">/* [HELLO WORLD]      */</span></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>cmd <span class="op">=</span> sdsjoin<span class="op">(</span>words<span class="op">,</span> <span class="dv">3</span><span class="op">,</span> <span class="st">&quot; &quot;</span><span class="op">);</span>   <span class="co">/* [ls -la /tmp]      */</span></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>sdsfree<span class="op">(</span>line<span class="op">);</span></span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>sdsfree<span class="op">(</span>cmd<span class="op">);</span></span></code></pre></div>
+  <ul>
+  <li><code>sdstrim</code> removes any characters from the set at both
+  ends.</li>
+  <li><code>sdsrange</code> keeps the characters from index
+  <code>start</code> to <code>end</code>, inclusive. Negative indexes
+  count from the end, so <code>-1</code> is the last character.</li>
+  <li><code>sdsjoin</code> builds one string from an array, with a
+  separator between each element.</li>
+  </ul>
+  <p>All of these work in place, without allocating a new string.</p>
+  <h3 id="reading-a-whole-file-with-no-intermediate-buffer">Reading a
+  whole file with no intermediate buffer</h3>
+  <p>This is where SDS really shines. With
+  <code>sds_make_room_for</code> and <code>sds_incr_len</code>, you can
+  let <code>read</code> write directly into the string’s free space:</p>
+  <div class="sourceCode" id="cb13"><pre
+  class="sourceCode c"><code class="sourceCode c"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#define CHUNK </span><span class="dv">4096</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>t_sds   read_file<span class="op">(</span><span class="dt">int</span> fd<span class="op">)</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>    t_sds   buf<span class="op">;</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span>  oldlen<span class="op">;</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">ssize_t</span> nread<span class="op">;</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>    buf <span class="op">=</span> sdsempty<span class="op">();</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span>buf<span class="op">)</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>        oldlen <span class="op">=</span> sdslen<span class="op">(</span>buf<span class="op">);</span></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>        buf <span class="op">=</span> sds_make_room_for<span class="op">(</span>buf<span class="op">,</span> CHUNK<span class="op">);</span>    <span class="co">/* guarantee CHUNK free bytes */</span></span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>buf<span class="op">)</span></span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> <span class="op">(</span>NULL<span class="op">);</span></span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a>        nread <span class="op">=</span> read<span class="op">(</span>fd<span class="op">,</span> buf <span class="op">+</span> oldlen<span class="op">,</span> CHUNK<span class="op">);</span>  <span class="co">/* write right after the data */</span></span>
+<span id="cb13-17"><a href="#cb13-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>nread <span class="op">&lt;=</span> <span class="dv">0</span><span class="op">)</span></span>
+<span id="cb13-18"><a href="#cb13-18" aria-hidden="true" tabindex="-1"></a>            <span class="cf">break</span> <span class="op">;</span></span>
+<span id="cb13-19"><a href="#cb13-19" aria-hidden="true" tabindex="-1"></a>        sds_incr_len<span class="op">(</span>buf<span class="op">,</span> nread<span class="op">);</span>       <span class="co">/* tell SDS the string grew */</span></span>
+<span id="cb13-20"><a href="#cb13-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-21"><a href="#cb13-21" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">(</span>buf<span class="op">);</span></span>
+<span id="cb13-22"><a href="#cb13-22" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+  <p>No temporary buffer, no manual <code>strjoin</code>, no leaks if
+  you forget a <code>free</code> in the middle. Compare that to the
+  usual get_next_line juggling.</p>
+  <h3 id="cheat-sheet">Cheat sheet</h3>
+  <table>
+  <colgroup>
+  <col style="width: 50%" />
+  <col style="width: 50%" />
+  </colgroup>
+  <thead>
+  <tr>
+  <th>Function</th>
+  <th>What it does</th>
+  </tr>
+  </thead>
+  <tbody>
+  <tr>
+  <td><code>sdsnew(str)</code> / <code>sdsnewlen(ptr, len)</code></td>
+  <td>Create from a C string / from raw bytes</td>
+  </tr>
+  <tr>
+  <td><code>sdsempty()</code> / <code>sdsdup(s)</code></td>
+  <td>Create an empty string / copy one</td>
+  </tr>
+  <tr>
+  <td><code>sdsfree(s)</code></td>
+  <td>Free a string (safe with <code>NULL</code>)</td>
+  </tr>
+  <tr>
+  <td><code>sdslen(s)</code> / <code>sdsavail(s)</code></td>
+  <td>Length / free space, both O(1)</td>
+  </tr>
+  <tr>
+  <td><code>sdscat(s, str)</code> / <code>sdscatlen(s, ptr, len)</code>
+  / <code>sdscatsds(s, t)</code></td>
+  <td>Append</td>
+  </tr>
+  <tr>
+  <td><code>sdscpy(s, str)</code></td>
+  <td>Replace the content, reusing the buffer when possible</td>
+  </tr>
+  <tr>
+  <td><code>sdstrim(s, cset)</code> /
+  <code>sdsrange(s, start, end)</code></td>
+  <td>Trim / keep a slice, in place</td>
+  </tr>
+  <tr>
+  <td><code>sdstoupper(s)</code> / <code>sdstolower(s)</code></td>
+  <td>Change case in place</td>
+  </tr>
+  <tr>
+  <td><code>sdscmp(s1, s2)</code></td>
+  <td>Binary-safe compare</td>
+  </tr>
+  <tr>
+  <td><code>sdsjoin(argv, argc, sep)</code></td>
+  <td>Join an array of C strings</td>
+  </tr>
+  <tr>
+  <td><code>sdsclear(s)</code></td>
+  <td>Make empty but keep the buffer</td>
+  </tr>
+  <tr>
+  <td><code>sds_make_room_for(s, n)</code> /
+  <code>sds_incr_len(s, n)</code></td>
+  <td>Reserve space / commit bytes written into it</td>
+  </tr>
+  </tbody>
+  </table>
+  <h2 id="pros">Pros</h2>
+  <ul>
+  <li><strong>Fewer bugs</strong>: no manual length math, no forgotten
+  <code>+ 1</code> for the null terminator, no overflowing
+  <code>strcat</code>.</li>
+  <li><strong>Fast length</strong>: O(1) instead of scanning the whole
+  string.</li>
+  <li><strong>Fast appends</strong>: preallocation makes most appends
+  free of allocation.</li>
+  <li><strong>Binary safe</strong>: works for text, network data, and
+  file contents alike.</li>
+  <li><strong>Works with existing code</strong>: an SDS string is a
+  <code>char *</code>, so <code>printf</code>, <code>write</code>, and
+  <code>s[i]</code> just work.</li>
+  <li><strong>One allocation per string</strong>: better cache locality
+  and simpler memory management.</li>
+  </ul>
+  <h2 id="cons">Cons</h2>
+  <ul>
+  <li><strong>You must reassign</strong>:
+  <code>s = sdscat(s, ...)</code>. Forget it once and you’re using a
+  freed pointer.</li>
+  <li><strong>Shared pointers are dangerous</strong>: if two variables
+  point to the same SDS string and one of them grows it, the other now
+  points to freed memory.</li>
+  <li><strong>Never use <code>free()</code></strong>: the pointer you
+  hold is not the start of the allocation. Always use
+  <code>sdsfree()</code>.</li>
+  <li><strong>Editing the buffer by hand breaks the length</strong>: if
+  you write a <code>\0</code> into the middle with
+  <code>s[2] = '\0'</code>, <code>sdslen</code> still returns the old
+  length until you call <code>sdsupdatelen(s)</code>.</li>
+  <li><strong>Memory overhead</strong>: every string carries a 16-byte
+  header in 42SDS, plus preallocated free space.</li>
+  <li><strong>Every growth copies (42SDS only)</strong>: since
+  <code>realloc</code> isn’t allowed at 42, growing always allocates a
+  new block and copies, while <code>realloc</code> can sometimes grow a
+  block in place.</li>
+  </ul>
+  <h2 id="making-sds-42-compliant">Making SDS 42 compliant</h2>
+  <p>At 42, all code must pass <strong>Norminette</strong>, a style
+  checker with strict rules. Among other things:</p>
+  <ul>
+  <li><strong>No function-like macros</strong>: <code>#define</code> is
+  only allowed for constants.</li>
+  <li><strong>Functions are limited to 25 lines</strong>, 4 parameters,
+  and 5 local variables.</li>
+  <li><strong>At most 5 functions per file.</strong></li>
+  <li><strong>No <code>for</code>, <code>switch</code>,
+  <code>do...while</code>, or <code>goto</code>.</strong></li>
+  <li><strong>Declarations and assignments go on separate
+  lines</strong>, at the top of the function.</li>
+  <li><strong>Strict naming</strong>: snake_case, <code>t_</code> for
+  typedefs, <code>s_</code> for structs.</li>
+  </ul>
+  <p>On top of that, most 42 projects restrict which libc functions you
+  can call. <code>realloc</code> and the <code>printf</code> family are
+  usually off limits, and you’re expected to use your own
+  <strong>libft</strong>.</p>
+  <p>The original SDS breaks almost every one of these rules. Here’s
+  what I changed, without changing how the library behaves.</p>
+  <h3 id="macros-became-small-functions">1. Macros became small
+  functions</h3>
+  <p>The original SDS reaches the header through function-like macros
+  using token pasting:</p>
+  <div class="sourceCode" id="cb14"><pre
+  class="sourceCode c"><code class="sourceCode c"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#define SDS_HDR_VAR</span><span class="op">(</span><span class="pp">T</span><span class="op">,</span><span class="pp">s</span><span class="op">)</span><span class="pp"> </span><span class="kw">struct</span><span class="pp"> sdshdr</span><span class="op">##</span><span class="pp">T </span><span class="op">*</span><span class="pp">sh </span><span class="op">=</span><span class="pp"> </span><span class="op">(</span><span class="dt">void</span><span class="op">*)((</span><span class="pp">s</span><span class="op">)-(</span><span class="kw">sizeof</span><span class="op">(</span><span class="kw">struct</span><span class="pp"> sdshdr</span><span class="op">##</span><span class="pp">T</span><span class="op">)));</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="pp">#define SDS_HDR</span><span class="op">(</span><span class="pp">T</span><span class="op">,</span><span class="pp">s</span><span class="op">)</span><span class="pp"> </span><span class="op">((</span><span class="kw">struct</span><span class="pp"> sdshdr</span><span class="op">##</span><span class="pp">T </span><span class="op">*)((</span><span class="pp">s</span><span class="op">)-(</span><span class="kw">sizeof</span><span class="op">(</span><span class="kw">struct</span><span class="pp"> sdshdr</span><span class="op">##</span><span class="pp">T</span><span class="op">))))</span></span></code></pre></div>
+  <p>Norminette doesn’t allow these, so I replaced them with small
+  accessor functions that do the pointer arithmetic explicitly:
+  <code>sdslen</code>, <code>sdsavail</code>, <code>sdsalloc</code>,
+  <code>sdssetlen</code>, <code>sdsinclen</code>, and
+  <code>sdssetalloc</code>.</p>
+  <div class="sourceCode" id="cb15"><pre
+  class="sourceCode c"><code class="sourceCode c"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="dt">size_t</span>  sdsavail<span class="op">(</span>t_sds s<span class="op">)</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>    t_sdshdr    <span class="op">*</span>sh<span class="op">;</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    sh <span class="op">=</span> <span class="op">(</span>t_sdshdr <span class="op">*)(</span><span class="dt">void</span> <span class="op">*)(</span>s <span class="op">-</span> <span class="kw">sizeof</span><span class="op">(</span>t_sdshdr<span class="op">));</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">(</span>sh<span class="op">-&gt;</span>alloc <span class="op">-</span> sh<span class="op">-&gt;</span>len<span class="op">);</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+  <p>These functions are tiny, so when you compile with optimization
+  (<code>-O2</code>, plus <code>-flto</code> to optimize across files)
+  the compiler can inline them and you don’t pay for the function
+  calls.</p>
+  <h3 id="one-header-instead-of-five">2. One header instead of five</h3>
+  <p>The five header types depend on <code>switch</code> statements over
+  the <code>flags</code> byte, plus macros to generate code for each
+  type. I kept a single 64-bit header, which removed the need for both
+  and made every function shorter and easier to read.</p>
+  <h3 id="no-realloc">3. No <code>realloc</code></h3>
+  <p><code>sds_make_room_for</code> and
+  <code>sds_remove_free_space</code> originally use
+  <code>realloc</code>. I rewrote them with <code>malloc</code>,
+  <code>ft_memcpy</code>, and <code>sdsfree</code>:</p>
+  <div class="sourceCode" id="cb16"><pre
+  class="sourceCode c"><code class="sourceCode c"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a>newsh <span class="op">=</span> malloc<span class="op">(</span>newlen <span class="op">+</span> hdrlen <span class="op">+</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="op">(!</span>newsh<span class="op">)</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">(</span>sdsfree<span class="op">(</span>s<span class="op">),</span> NULL<span class="op">);</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>ft_memcpy<span class="op">(</span>newsh <span class="op">+</span> hdrlen<span class="op">,</span> s<span class="op">,</span> len <span class="op">+</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>sdsfree<span class="op">(</span>s<span class="op">);</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>s <span class="op">=</span> <span class="op">(</span><span class="dt">char</span> <span class="op">*)(</span>newsh <span class="op">+</span> <span class="kw">sizeof</span><span class="op">(</span>t_sdshdr<span class="op">));</span></span></code></pre></div>
+  <h3 id="respecting-the-25-line-and-5-function-limits">4. Respecting
+  the 25-line and 5-function limits</h3>
+  <p>Long functions were split into <code>static</code> helpers. For
+  example, the growth calculation moved out of
+  <code>sds_make_room_for</code> into
+  <code>_sds_make_room_for_len</code>, and the index normalization in
+  <code>sdsrange</code> moved into <code>_sdsrange_newlen</code>. Most
+  functions now live in their own file.</p>
+  <h3 id="norm-friendly-names-and-types">5. Norm-friendly names and
+  types</h3>
+  <ul>
+  <li><code>sds</code> became <code>t_sds</code>, and the header struct
+  became <code>s_sdshdr</code> / <code>t_sdshdr</code>.</li>
+  <li>camelCase functions became snake_case: <code>sdsMakeRoomFor</code>
+  → <code>sds_make_room_for</code>, <code>sdsIncrLen</code> →
+  <code>sds_incr_len</code>, <code>sdsRemoveFreeSpace</code> →
+  <code>sds_remove_free_space</code>.</li>
+  <li>libc calls (<code>memcpy</code>, <code>memmove</code>,
+  <code>memcmp</code>, <code>strchr</code>) were replaced with their
+  libft versions.</li>
+  </ul>
+  <h3 id="removing-what-42-projects-cant-use">6. Removing what 42
+  projects can’t use</h3>
+  <p>Functions built on varargs and the <code>printf</code> family
+  (<code>sdscatprintf</code>, <code>sdscatfmt</code>), along with a few
+  others not needed in typical 42 projects (<code>sdssplitargs</code>,
+  <code>sdscatrepr</code>, <code>sdsfromlonglong</code>), were removed
+  to keep the library small and compliant.</p>
+  <h2 id="wrapping-up">Wrapping up</h2>
+  <p>SDS shows how much a good design can simplify C: one hidden header
+  turns <code>char *</code> into a string that knows its length, grows
+  on its own, and still works with every C function you already use. If
+  you’re at 42 and tired of writing <code>ft_strjoin</code> and freeing
+  in every corner, give <a
+  href="https://github.com/0-x-joseph/42sds">42SDS</a> a try, and check
+  that your project’s rules allow external libraries first.</p>
+  <p><strong>Further reading</strong></p>
+  <ul>
+  <li><a href="https://github.com/antirez/sds">SDS on GitHub</a>, the
+  original library and its excellent README</li>
+  <li><a href="https://github.com/0-x-joseph/42sds">42SDS on
+  GitHub</a></li>
+  </ul>
+</main>
+
+<footer>
+  <hr>
+  <p>© Joseph Y. Bouryal</p>
+</footer>
+
+<script>
+  const btn = document.getElementById("theme-btn");
+  const saved = localStorage.getItem("theme");
+
+  if (saved === "dark") document.documentElement.classList.add("dark");
+  if (saved === "light") document.documentElement.classList.remove("dark");
+
+  function updateText() {
+    btn.textContent = document.documentElement.classList.contains("dark") ? "light" : "dark";
+  }
+
+  updateText();
+
+  btn.addEventListener("click", () => {
+    document.documentElement.classList.toggle("dark");
+    const mode = document.documentElement.classList.contains("dark") ? "dark" : "light";
+    localStorage.setItem("theme", mode);
+    updateText();
+  });
+</script>
+
+<script>
+  window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+</script>
+<script defer src="/_vercel/insights/script.js"></script>
+
+</body>
+</html>

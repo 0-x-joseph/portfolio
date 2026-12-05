@@ -24,6 +24,10 @@ Output is generated in `public/`.
 
 ## Deploy
 
+### Vercel
+
+Run `make` locally and commit the updated `public/` files with the source changes. Vercel serves the committed `public/` directory directly.
+
 ### GitHub Pages
 
 * Set Pages source to `public/`

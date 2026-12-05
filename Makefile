@@ -21,7 +21,9 @@ $(OUT)/%.html: $(SRC)/%.md
 
 
 assets:
+	@mkdir -p $(OUT)/fonts
 	cp $(CSS) $(OUT)/style.css
+	cp fonts/* $(OUT)/fonts/
 
 
 clean:
