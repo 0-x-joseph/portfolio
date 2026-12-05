@@ -2,6 +2,33 @@
 
 A selection of projects I've worked on during hackathons, personal exploration, and my studies at 1337 Coding School (42 Network).
 
+## CineBox
+
+Movie and TV social platform with AI recommendations, built as our **1337 capstone project (ft_transcendence)** by a team of four.
+
+CineBox lets users discover titles, build watchlists, rate and discuss films, follow other members, and chat in real time, while a separate AI service provides semantic recommendations and a streaming movie assistant grounded in the catalog.
+
+**My role**
+
+- **Technical Lead & Backend Developer**: architecture, cross-service API contracts, and the Django backend
+- Secure authentication: JWT in HttpOnly/Secure cookies, CSRF protection, OAuth 2.0 (Google, 42), TOTP 2FA, recovery codes, and WebAuthn passkeys
+- Real-time direct and group messaging with presence over WebSockets
+- Durable outbox delivering user activity to the AI service through Celery, with retries and backoff
+- Security hardening: ownership and visibility checks, server-side validation, re-encoded avatar uploads, token revocation, and a backend pentest with fixes
+
+**Stack**
+
+- Django REST Framework, Django Channels, Celery
+- FastAPI, pgvector (AI service)
+- Next.js, React, TypeScript (frontend)
+- PostgreSQL, Redis, Docker Compose, Nginx
+- Prometheus, Grafana, ELK
+
+**Links**
+
+- [CineBox on GitHub](https://github.com/0-x-joseph/cinebox.dev)
+- [Original ft_transcendence project on GitHub](https://github.com/bneayoub/ft_transcendence)
+
 ## FreelanceOS
 
 Client portal for freelancers built during the **Bolt $1M Hackathon**.

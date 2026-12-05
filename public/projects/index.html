@@ -29,6 +29,44 @@
 <main>
   <p>A selection of projects I’ve worked on during hackathons, personal
   exploration, and my studies at 1337 Coding School (42 Network).</p>
+  <h2 id="cinebox">CineBox</h2>
+  <p>Movie and TV social platform with AI recommendations, built as our
+  <strong>1337 capstone project (ft_transcendence)</strong> by a team of
+  four.</p>
+  <p>CineBox lets users discover titles, build watchlists, rate and
+  discuss films, follow other members, and chat in real time, while a
+  separate AI service provides semantic recommendations and a streaming
+  movie assistant grounded in the catalog.</p>
+  <p><strong>My role</strong></p>
+  <ul>
+  <li><strong>Technical Lead &amp; Backend Developer</strong>:
+  architecture, cross-service API contracts, and the Django backend</li>
+  <li>Secure authentication: JWT in HttpOnly/Secure cookies, CSRF
+  protection, OAuth 2.0 (Google, 42), TOTP 2FA, recovery codes, and
+  WebAuthn passkeys</li>
+  <li>Real-time direct and group messaging with presence over
+  WebSockets</li>
+  <li>Durable outbox delivering user activity to the AI service through
+  Celery, with retries and backoff</li>
+  <li>Security hardening: ownership and visibility checks, server-side
+  validation, re-encoded avatar uploads, token revocation, and a backend
+  pentest with fixes</li>
+  </ul>
+  <p><strong>Stack</strong></p>
+  <ul>
+  <li>Django REST Framework, Django Channels, Celery</li>
+  <li>FastAPI, pgvector (AI service)</li>
+  <li>Next.js, React, TypeScript (frontend)</li>
+  <li>PostgreSQL, Redis, Docker Compose, Nginx</li>
+  <li>Prometheus, Grafana, ELK</li>
+  </ul>
+  <p><strong>Links</strong></p>
+  <ul>
+  <li><a href="https://github.com/0-x-joseph/cinebox.dev">CineBox on
+  GitHub</a></li>
+  <li><a href="https://github.com/bneayoub/ft_transcendence">Original
+  ft_transcendence project on GitHub</a></li>
+  </ul>
   <h2 id="freelanceos">FreelanceOS</h2>
   <p>Client portal for freelancers built during the <strong>Bolt $1M
   Hackathon</strong>.</p>

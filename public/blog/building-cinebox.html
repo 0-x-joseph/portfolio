@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Building CineBox: Four Developers, Three and a Half
+Months</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header>
+  <div class="topbar">
+    <h1>Building CineBox: Four Developers, Three and a Half Months</h1>
+
+    <!-- NEW: button on the right -->
+    <button id="theme-btn" class="theme-btn">dark</button>
+  </div>
+
+  <nav>
+    <a href="/index.html">home</a>
+    <a href="/blog/index.html">blog</a>
+    <a href="/docs/index.html">docs</a>
+    <a href="/projects/index.html">projects</a>
+  </nav>
+
+  <hr>
+</header>
+
+<main>
+  <p><em>My experience as backend developer and technical lead on our
+  ft_transcendence project at 1337.</em></p>
+  <p>When someone rates a movie in CineBox, several things happen behind
+  that small interaction. The backend saves the rating, a background
+  worker delivers it to our AI service, and that activity becomes a
+  signal for future recommendations.</p>
+  <p>Making this work involves the interface, the API, two databases,
+  background jobs, and the infrastructure connecting them.</p>
+  <p>It also involves four people.</p>
+  <p>Over three and a half months, my teammates and I built
+  <strong>CineBox</strong>, a movie and TV discovery platform, for our
+  <strong>ft_transcendence project at 1337, part of the 42
+  network</strong>. I worked as the <strong>backend developer and
+  technical lead</strong>.</p>
+  <p>This is how we built it—and how our individual responsibilities
+  became a shared application.</p>
+  <h2
+  id="the-idea-connect-discovery-personal-taste-and-conversation">The
+  idea: connect discovery, personal taste, and conversation</h2>
+  <p>Finding something to watch can involve jumping between
+  recommendations, watchlists, reviews, and conversations with friends.
+  We wanted to bring those activities together.</p>
+  <p>In CineBox, users can discover titles, organize watchlists, leave
+  ratings, join discussions, and message each other. An AI assistant
+  helps them explore the catalog, while personalized recommendations
+  draw on their activity.</p>
+  <p>The connection between those features mattered. A movie saved to a
+  watchlist could also inform recommendations. The same account could
+  participate in the community and explore its own viewing
+  preferences.</p>
+  <p>That product idea gave us an engineering challenge: make
+  information move between features and services in a consistent,
+  understandable way.</p>
+  <h2 id="four-areas-of-ownership">Four areas of ownership</h2>
+  <p>We divided the work according to four main responsibilities:</p>
+  <ul>
+  <li><strong>moraouf</strong> built the frontend: discovery pages,
+  profiles, watchlists, messaging, and the AI chat interface.</li>
+  <li><strong>abounade</strong> built the AI service: catalog ingestion,
+  recommendations, retrieval, conversational generation, and
+  analytics.</li>
+  <li><strong>moirhira</strong> built the infrastructure: containers,
+  routing, storage, monitoring, logging, and CI/CD.</li>
+  <li><strong>I, ybouryal,</strong> built the Django backend and
+  coordinated architecture and cross-service contracts as technical
+  lead.</li>
+  </ul>
+  <p>We also shared project-management responsibilities.
+  <strong>abounade</strong> was Product Owner, and
+  <strong>moirhira</strong> acted as Project Manager and Scrum
+  Master.</p>
+  <p>We tracked work in Trello, communicated through Discord, and held
+  weekly or bi-weekly planning and review meetings. Changes went through
+  GitHub pull requests, with the affected service owner reviewing
+  cross-service work and CI checks required before merging.</p>
+  <p>This structure gave us clear ownership while keeping integration a
+  shared responsibility.</p>
+  <h2 id="building-a-backend-my-teammates-could-work-with">Building a
+  backend my teammates could work with</h2>
+  <p>My backend work covered authentication, profiles, social
+  relationships, watchlists, ratings, discussions, messaging,
+  notifications, data exports, and the gateway to the AI service.</p>
+  <p>I used <strong>Django and Django REST Framework</strong>, with
+  <strong>PostgreSQL</strong> for application data.</p>
+  <p>Across those features, a recurring concern was predictability. The
+  frontend needed clear answers to questions such as:</p>
+  <ul>
+  <li>What does a successful response contain?</li>
+  <li>How are validation errors represented?</li>
+  <li>What happens when a session expires?</li>
+  <li>How does an endpoint handle an action the user cannot
+  perform?</li>
+  </ul>
+  <p>I implemented a common response structure for standard JSON
+  endpoints, including data or errors, status information, and metadata
+  such as a request ID. That gave us a consistent starting point for
+  frontend integration and debugging.</p>
+  <p>We also worked through authentication together. Django issued
+  HttpOnly, Secure JWT cookies; cookie-authenticated writes required
+  CSRF protection; and the frontend handled session recovery and
+  user-facing errors.</p>
+  <p>Those details required agreement between <strong>moraouf</strong>
+  and me. An endpoint’s behavior had to make sense all the way through
+  to what someone saw on screen.</p>
+  <h3 id="keeping-data-correct-under-concurrent-requests">Keeping data
+  correct under concurrent requests</h3>
+  <p>Some problems only become visible when more than one request
+  arrives at once.</p>
+  <p>For example, two requests might try to add the same movie to the
+  same watchlist. An application-level check can pass in both requests
+  before either finishes saving.</p>
+  <p>We used PostgreSQL constraints, transactions, and row locking where
+  appropriate to enforce those rules. This protected invariants such as
+  unique watchlist entries and one rating per user and title.</p>
+  <p>It was a practical reminder to decide which guarantees belong in
+  the database.</p>
+  <h2 id="letting-the-ai-service-catch-up">Letting the AI service catch
+  up</h2>
+  <p>The integration with <strong>abounade’s</strong> AI service was one
+  of the most interesting parts of my work.</p>
+  <p>His service used <strong>FastAPI</strong> and a separate
+  <strong>PostgreSQL database with pgvector</strong>. It owned the AI
+  catalog, recommendations, conversation history, and analytics.</p>
+  <p>Our services shared an identity contract: user UUIDs and titles
+  identified by their TMDB ID and content type. Each service managed its
+  own data.</p>
+  <p>The next question was how to send user activity across that
+  boundary.</p>
+  <p>Saving a rating should not depend on the AI service being available
+  at that exact moment. I built a <strong>durable outbox</strong>: the
+  application records an interaction locally, and Celery workers deliver
+  it to the AI service in the background.</p>
+  <p>Workers claim batches, track delivery state, and retry failures
+  with bounded backoff.</p>
+  <p>This gives us <strong>eventual consistency</strong>. The rating can
+  be saved before the recommendation system receives the signal.
+  Delivery can also repeat, because the system follows an at-least-once
+  model.</p>
+  <p>The integration depended on smaller agreements, too. CineBox
+  accepts ratings from 1 to 5, while the AI interaction format uses 0 to
+  10. We explicitly mapped between those scales.</p>
+  <p>A detail like that is easy to overlook. Getting it right is part of
+  making two independently developed services work together.</p>
+  <h2 id="one-streaming-answer-four-contributors">One streaming answer,
+  four contributors</h2>
+  <p>The AI assistant shows how much collaboration can sit behind one
+  interface.</p>
+  <p>A prompt travels through this path:</p>
+  <p><strong>Browser → Next.js proxy → Django gateway →
+  FastAPI</strong></p>
+  <p>Each of us owned part of the experience.</p>
+  <p><strong>abounade</strong> built the retrieval and generation
+  pipeline. The assistant retrieves relevant catalog entries and uses
+  them to ground its answer, with references to titles.</p>
+  <p><strong>I</strong> built the backend gateway, including permission
+  checks, input validation, internal identity tokens, and the streaming
+  relay.</p>
+  <p><strong>moraouf</strong> built the interface that reconstructs
+  streamed events and displays the answer as it arrives.</p>
+  <p><strong>moirhira</strong> configured Nginx to pass the stream
+  through without buffering the entire response.</p>
+  <p>We had to agree on how a conversation was identified, how events
+  were formatted, how cancellation worked, and what happened when a
+  dependency failed.</p>
+  <p>The feature became usable when those agreements held across the
+  whole request path.</p>
+  <h2 id="chat-needed-to-survive-a-lost-connection">Chat needed to
+  survive a lost connection</h2>
+  <p>For member-to-member messaging, we used <strong>Django
+  Channels</strong>, <strong>WebSockets</strong>, and
+  <strong>Redis</strong>.</p>
+  <p>Sending a live message was only part of the work. We also needed to
+  preserve conversations when connections dropped.</p>
+  <p>The backend checks access and saves a message in PostgreSQL before
+  broadcasting it. If live delivery is interrupted, the frontend can
+  fetch recent history through the REST API after reconnecting.</p>
+  <p><strong>moraouf</strong> handled connection states, heartbeats,
+  reconnection attempts, and updating the conversation interface. My
+  work covered persistence, authorization, broadcasting, and the history
+  endpoints.</p>
+  <p>Presence introduced another small but important case: multiple
+  tabs.</p>
+  <p>If someone has CineBox open twice, closing one tab should leave
+  them online. We tracked connection IDs per user in Redis so presence
+  reflected their remaining connections.</p>
+  <p>These ordinary situations—closing a tab, losing Wi-Fi,
+  reconnecting—helped define what the feature needed to support.</p>
+  <h2 id="infrastructure-shaped-how-we-worked">Infrastructure shaped how
+  we worked</h2>
+  <p><strong>moirhira’s</strong> infrastructure work gave us a
+  repeatable way to run and inspect the application.</p>
+  <p>Docker Compose brought the services together. Nginx handled routing
+  and HTTPS. SeaweedFS provided object storage. Monitoring and
+  centralized logs helped us understand what was happening inside the
+  stack.</p>
+  <p>Startup ordering needed particular attention. A running database
+  container does not necessarily mean the application can use it yet.
+  Migrations, storage policies, and other initialization tasks needed
+  health checks and explicit dependencies.</p>
+  <p>The CI pipeline brought another concrete constraint: <strong>runner
+  disk space</strong>.</p>
+  <p>Building and scanning our container images exhausted the available
+  storage. The solution was to process images sequentially and clean up
+  images and build caches between stages.</p>
+  <p>That change made resource management part of our delivery
+  workflow.</p>
+  <p>Observability also required contributions from the application
+  owners. <strong>moirhira</strong> configured Prometheus, Grafana,
+  Alertmanager, and the ELK stack; the backend and AI services supplied
+  metrics and structured logs.</p>
+  <p>Together with tests and CI checks, those tools gave us evidence to
+  work from when investigating problems.</p>
+  <h2 id="what-technical-leadership-meant-in-practice">What technical
+  leadership meant in practice</h2>
+  <p>Alongside implementing the backend, I worked on the decisions
+  connecting our services: API contracts, identity, data ownership,
+  authentication, and failure behavior.</p>
+  <p>Three lessons stand out from that work.</p>
+  <p><strong>Agree on failure paths early.</strong></p>
+  <p>A contract should explain what happens when access is denied,
+  validation fails, a session expires, or a dependency becomes
+  unavailable.</p>
+  <p><strong>Make ownership and integration responsibilities
+  clear.</strong></p>
+  <p>Each person needs room to build their part. Shared features need
+  review from the people whose services they touch.</p>
+  <p><strong>Make the system inspectable.</strong></p>
+  <p>Request IDs, logs, metrics, tests, and documented contracts give
+  the team a common way to understand behavior.</p>
+  <p>Those principles showed up repeatedly, whether we were connecting
+  authentication, delivering activity to the AI service, or recovering a
+  disconnected chat.</p>
+  <h2 id="what-we-built-together">What we built together</h2>
+  <p>Over three and a half months, I worked on APIs, database
+  constraints, authentication, background jobs, and real-time
+  communication. I also gained experience coordinating those pieces with
+  other developers’ work.</p>
+  <p>CineBox brought together <strong>moraouf’s interface, abounade’s AI
+  system, moirhira’s infrastructure, and my backend</strong>.</p>
+  <p>The connections between them took reviews, discussions, debugging,
+  and shared decisions. That effort deserves as much recognition as the
+  individual implementations.</p>
+  <p>For me, it is the most useful story to carry forward from this
+  project: how four areas of ownership became an application we built
+  together.</p>
+  <p><strong><a href="https://github.com/0-x-joseph/cinebox.dev">Explore
+  the CineBox repository on GitHub →</a></strong></p>
+  <p><a href="https://github.com/bneayoub/ft_transcendence">View the
+  original ft_transcendence project on GitHub</a></p>
+</main>
+
+<footer>
+  <hr>
+  <p>© Joseph Y. Bouryal</p>
+</footer>
+
+<script>
+  const btn = document.getElementById("theme-btn");
+  const saved = localStorage.getItem("theme");
+
+  if (saved === "dark") document.documentElement.classList.add("dark");
+  if (saved === "light") document.documentElement.classList.remove("dark");
+
+  function updateText() {
+    btn.textContent = document.documentElement.classList.contains("dark") ? "light" : "dark";
+  }
+
+  updateText();
+
+  btn.addEventListener("click", () => {
+    document.documentElement.classList.toggle("dark");
+    const mode = document.documentElement.classList.contains("dark") ? "dark" : "light";
+    localStorage.setItem("theme", mode);
+    updateText();
+  });
+</script>
+
+<script>
+  window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+</script>
+<script defer src="/_vercel/insights/script.js"></script>
+
+</body>
+</html>
